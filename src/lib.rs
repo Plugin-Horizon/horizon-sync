@@ -1367,6 +1367,11 @@ impl Hooks for Mod {
         if !core::running() {
             return Flow::Continue;
         }
+        // A fake player (a bot) has no synced data: its death takes no snapshot (it was a full
+        // player read per bot death, 12 ms a tick with hundreds of bots fighting).
+        if host.player(player).is_some_and(|p| p.is_fake(&*host) == Some(true)) {
+            return Flow::Continue;
+        }
         if core::is_locked(player) {
             event.drops.clear();
             return Flow::Continue;
