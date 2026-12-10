@@ -1002,7 +1002,9 @@ fn acting_flow(host: &dyn ServerHost) -> Flow {
 }
 
 /// The online players that are not fake, read from the engine's players table (`Players::players_snapshot`, copied once
-/// a tick for every mod): a row's `fake` flag is what `PlayerRef::is_fake` answers, so a bot costs no host call.
+/// a tick for every mod): a row's `fake` flag is what `PlayerRef::is_fake` answers (inside a player's turn the table's
+/// fallback for an unanswered read is `false`, which the old `!= Some(true)` test also kept). This mod is not in
+/// `bots-visible-to`, so its slot of the table lists no bot: the saving is one host call per real player, no more.
 fn players_online(host: &dyn ServerHost) -> Vec<(u128, i32)> {
     host.players()
         .players_snapshot()
