@@ -1001,12 +1001,14 @@ fn acting_flow(host: &dyn ServerHost) -> Flow {
     if locked { Flow::Cancel } else { Flow::Continue }
 }
 
+/// The online players that are not fake, read from the engine's players table (`Players::players_snapshot`, copied once
+/// a tick for every mod): a row's `fake` flag is what `PlayerRef::is_fake` answers, so a bot costs no host call.
 fn players_online(host: &dyn ServerHost) -> Vec<(u128, i32)> {
     host.players()
-        .server_players()
-        .into_iter()
-        .filter(|p: &PlayerRef| p.is_fake(host) != Some(true))
-        .map(|p| (p.uuid(), p.entity().id() as i32))
+        .players_snapshot()
+        .iter()
+        .filter(|row| !row.fake)
+        .map(|row| (row.uuid(), row.entity_id() as i32))
         .collect()
 }
 
