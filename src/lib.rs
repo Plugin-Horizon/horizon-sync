@@ -947,8 +947,9 @@ fn apply(host: &mut dyn ServerHost, uuid: u128, plan: &core::ApplyPlan) -> bool 
         player.set_experience_points(host, points);
     }
     if let Some(h) = &plan.health {
-        if (h.health as f32).is_finite() {
-            living.set_health(host, (h.health as f32).clamp(0.0, 1024.0));
+        // A dead snapshot (health 0) is not applied: it would kill the player again on every join.
+        if (h.health as f32).is_finite() && h.health > 0.0 {
+            living.set_health(host, (h.health as f32).min(1024.0));
         }
     }
     if let Some((dim, l)) = &plan.location {
