@@ -947,8 +947,9 @@ fn apply(host: &mut dyn ServerHost, uuid: u128, plan: &core::ApplyPlan) -> bool 
         player.set_experience_points(host, points);
     }
     if let Some(h) = &plan.health {
-        if (h.health as f32).is_finite() {
-            living.set_health(host, (h.health as f32).clamp(0.0, 1024.0));
+        // A dead snapshot (health 0) is not applied: it would kill the player again on every join.
+        if (h.health as f32).is_finite() && h.health > 0.0 {
+            living.set_health(host, (h.health as f32).min(1024.0));
         }
     }
     if let Some((dim, l)) = &plan.location {
@@ -1001,12 +1002,16 @@ fn acting_flow(host: &dyn ServerHost) -> Flow {
     if locked { Flow::Cancel } else { Flow::Continue }
 }
 
+/// The online players that are not fake, read from the engine's players table (`Players::players_snapshot`, copied once
+/// a tick for every mod): a row's `fake` flag is what `PlayerRef::is_fake` answers (inside a player's turn the table's
+/// fallback for an unanswered read is `false`, which the old `!= Some(true)` test also kept). This mod is not in
+/// `bots-visible-to`, so its slot of the table lists no bot: the saving is one host call per real player, no more.
 fn players_online(host: &dyn ServerHost) -> Vec<(u128, i32)> {
     host.players()
-        .server_players()
-        .into_iter()
-        .filter(|p: &PlayerRef| p.is_fake(host) != Some(true))
-        .map(|p| (p.uuid(), p.entity().id() as i32))
+        .players_snapshot()
+        .iter()
+        .filter(|row| !row.fake)
+        .map(|row| (row.uuid(), row.entity_id() as i32))
         .collect()
 }
 
