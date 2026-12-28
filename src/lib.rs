@@ -432,7 +432,7 @@ impl core::maps::MapWorld for HostMaps<'_> {
 /// An item saved at an older data version as the game's datafixers bring it to `version`.
 fn upgraded_item(host: &dyn ServerHost, stored: &core::StoredItem, version: i32) -> Result<core::Nbt, String> {
     let Some(Tag::Compound(item)) = to_tag(&stored.item) else { return Err("not a compound".into()) };
-    mod_api::WorldEditServerHost::data_fix(host, DataKind::ItemStack, item, stored.data_version, version)
+    mod_api::prelude::WorldEditServerHost::data_fix(host, DataKind::ItemStack, item, stored.data_version, version)
         .map(|item| to_core(&Tag::Compound(item)))
         .map_err(|e| e.to_string())
 }
