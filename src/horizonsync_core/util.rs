@@ -97,7 +97,9 @@ pub fn data_version_of(mc: &str) -> i32 {
         "1.21.11" => 4671,
         "26.1" | "26.1.1" | "26.1.2" => 4786,
         "26.2" => 4903,
-        _ => 5023,
+        "26.3" => 5023,
+        // 26.4.1 and anything newer: the current data version.
+        _ => 5141,
     }
 }
 
