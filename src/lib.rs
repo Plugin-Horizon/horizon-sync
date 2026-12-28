@@ -17,7 +17,7 @@ use horizonsync_core as core;
 use mod_api::{TriState,
     ArmorStandManipulateEvent, AttackEntityEvent, AttributeModifier, AttributeOperation, Identifier, ItemStack,
     ModifierLifetime, BreakBlockEvent, Command, CommandArgumentValue,
-    CommandInvocation, CommandSource, Compound, Config, ConfigKind, ContainerClickEvent, ContainerOpenedEvent, EntityInteractEvent,
+    CommandInvocation, CommandSource, Compound, Config, DataKind, ConfigKind, ContainerClickEvent, ContainerOpenedEvent, EntityInteractEvent,
     EntityPlaceEvent, Flow, GameMode, HostSide, Hooks, InteractionResult, ItemPickedUpEvent, ItemTossEvent,
     GameRuleValue, HostTransaction, ItemPlace, ItemResource, LeftClickBlockEvent, LevelRandomHost,
     LivingDropsEvent, LivingIncomingDamageEvent, LivingRef,
@@ -398,9 +398,7 @@ fn all_players(host: &mut dyn ServerHost) -> Vec<(u128, core::Nbt)> {
 }
 
 /// Items of a plan as the game's stacks, slot by slot (`item_from_snbt`). Err names why the plan
-/// cannot be applied: an item the game does not read, or an item saved with another data version
-/// (the engine has no item data fixer for mods, so an older or newer item is refused, never
-/// guessed at).
+/// cannot be applied: an item the game does not read, or an item saved by a newer game (an older one is upgraded).
 /// The game side of the locked-map persistence: maps are looked up and made in the overworld
 /// (`Bukkit.getWorlds().get(0)`, `getDefaultMapWorld`).
 struct HostMaps<'a> {
@@ -431,6 +429,14 @@ impl core::maps::MapWorld for HostMaps<'_> {
     }
 }
 
+/// An item saved at an older data version as the game's datafixers bring it to `version`.
+fn upgraded_item(host: &dyn ServerHost, stored: &core::StoredItem, version: i32) -> Result<core::Nbt, String> {
+    let Some(Tag::Compound(item)) = to_tag(&stored.item) else { return Err("not a compound".into()) };
+    host.data_fix(DataKind::ItemStack, item, stored.data_version, version)
+        .map(|item| to_core(&Tag::Compound(item)))
+        .map_err(|e| e.to_string())
+}
+
 fn stacks(host: &dyn ServerHost, slots: &[Option<core::StoredItem>]) -> Result<Vec<Option<ItemStack>>, String> {
     let version = host.server_data_version();
     slots
@@ -438,13 +444,19 @@ fn stacks(host: &dyn ServerHost, slots: &[Option<core::StoredItem>]) -> Result<V
         .enumerate()
         .map(|(slot, stored)| {
             let Some(stored) = stored else { return Ok(None) };
-            if stored.data_version != version {
-                return Err(format!(
-                    "slot {slot}: item data version {} is not the server's {version} (no item data fixer)",
-                    stored.data_version
-                ));
-            }
-            let snbt = stored.item.to_snbt();
+            let snbt = match stored.data_version.cmp(&version) {
+                std::cmp::Ordering::Equal => stored.item.to_snbt(),
+                // Saved by an older game (a 26.3 snapshot on 26.4.1): the game's own item datafixers upgrade it.
+                std::cmp::Ordering::Less => upgraded_item(host, stored, version)
+                    .map_err(|e| format!("slot {slot}: item of data version {}: {e}", stored.data_version))?
+                    .to_snbt(),
+                std::cmp::Ordering::Greater => {
+                    return Err(format!(
+                        "slot {slot}: item data version {} is newer than the server's {version}",
+                        stored.data_version
+                    ));
+                }
+            };
             host.item_from_snbt(&snbt).map(Some).ok_or_else(|| format!("slot {slot}: item not readable: {snbt}"))
         })
         .collect()
