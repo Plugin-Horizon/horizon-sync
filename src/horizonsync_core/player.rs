@@ -12,8 +12,8 @@ use crate::horizonsync_core::records;
 use crate::horizonsync_core::snapshot::keys;
 use indexmap::IndexMap;
 
-/// Horizon's own data version (`horizon_core::version::DATA_VERSION`, Minecraft 26.3).
-pub const DATA_VERSION: i32 = 5023;
+/// Horizon's own data version (`horizon_core::version::DATA_VERSION`, Minecraft 26.4.1).
+pub const DATA_VERSION: i32 = 5141;
 
 /// `equipment` compound names in Bukkit's 36..41 order.
 const EQUIPMENT: [(&str, usize); 5] =

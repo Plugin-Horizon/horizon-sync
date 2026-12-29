@@ -59,7 +59,7 @@ impl Default for Config {
             check_for_updates: true,
             enable_plan_hook: true,
             cancel_packets: true,
-            minecraft_version: "26.3".into(),
+            minecraft_version: "26.4.1".into(),
             platform_type: "bukkit".into(),
             disabled_commands: Vec::new(),
             database: Database::default(),
