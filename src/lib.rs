@@ -805,6 +805,74 @@ fn stored_items<'a>(host: &dyn ServerHost, stacks: impl Iterator<Item = &'a Item
         .collect()
 }
 
+/// The player inventory's storage slots (hotbar and main); the armour, the off hand and the rest follow.
+const INVENTORY_STORAGE: usize = 36;
+
+/// A stack as [`write_slots`] handles it.
+trait Pile: std::fmt::Debug + Sized {
+    fn pieces(&self) -> u32;
+    fn with_pieces(&self, count: u32) -> Option<Self>;
+}
+
+impl Pile for ItemStack {
+    fn pieces(&self) -> u32 {
+        self.count()
+    }
+    fn with_pieces(&self, count: u32) -> Option<Self> {
+        let mut stack = self.clone();
+        stack.set_count(count).is_ok().then_some(stack)
+    }
+}
+
+/// Writes `stacks` slot by slot. The game refuses a stack larger than its item allows now (two stone swords in one slot
+/// from an old snapshot): the slot gets as many as it takes, and the others go into free slots below `storage`, so that
+/// nothing of the snapshot is lost with the next save. What finds no room is logged.
+fn write_slots<S: Pile>(
+    what: &str,
+    stacks: Vec<Option<S>>,
+    storage: usize,
+    mut write: impl FnMut(usize, Option<S>) -> bool,
+) {
+    let mut free: Vec<usize> =
+        stacks.iter().enumerate().filter(|(slot, s)| *slot < storage && s.is_none()).map(|(slot, _)| slot).rev().collect();
+    let mut rest: Vec<S> = Vec::new();
+    for (slot, stack) in stacks.into_iter().enumerate() {
+        let Some(stack) = stack else {
+            write(slot, None);
+            continue;
+        };
+        if let Some(left) = write_as_many(slot, stack, &mut write) {
+            rest.push(left);
+        }
+    }
+    while let Some(stack) = rest.pop() {
+        let Some(slot) = free.pop() else {
+            log(&format!("{what}: no free slot for {stack:?}, not written"));
+            continue;
+        };
+        let all = stack.pieces();
+        if let Some(left) = write_as_many(slot, stack, &mut write) {
+            if left.pieces() == all {
+                log(&format!("{what}: {left:?} not written, the game refuses it"));
+            } else {
+                rest.push(left);
+            }
+        }
+    }
+}
+
+/// Puts as many of `stack` into `slot` as the game takes there; what is left over, if anything.
+fn write_as_many<S: Pile>(slot: usize, stack: S, write: &mut impl FnMut(usize, Option<S>) -> bool) -> Option<S> {
+    let all = stack.pieces();
+    for count in (1..=all).rev() {
+        if !stack.with_pieces(count).is_some_and(|part| write(slot, Some(part))) {
+            continue;
+        }
+        return if count == all { None } else { stack.with_pieces(all - count) };
+    }
+    Some(stack)
+}
+
 /// Carries out an apply plan on a player who is on, in HuskSync's dependency order. False when the
 /// plan cannot be applied or the player is not here. Everything that can be refused is checked
 /// before the first write (items readable at the server's data version, attributes readable); the
@@ -878,19 +946,15 @@ fn apply(host: &mut dyn ServerHost, uuid: u128, plan: &core::ApplyPlan) -> bool 
     }
     // Inventory (all 43 vanilla slots, empty ones cleared) and the held slot, then the ender chest.
     if let Some((stacks, held)) = inventory {
-        for (slot, stack) in stacks.into_iter().enumerate() {
-            if player.set_inventory_slot(host, slot as u32, stack).is_err() {
-                log(&format!("inventory slot {slot} not written for {uuid:032x}"));
-            }
-        }
+        write_slots(&format!("inventory of {uuid:032x}"), stacks, INVENTORY_STORAGE, |slot, stack| {
+            player.set_inventory_slot(host, slot as u32, stack).is_ok()
+        });
         player.set_selected_slot(host, held.clamp(0, 8) as usize);
     }
     if let Some(stacks) = ender_chest {
-        for (slot, stack) in stacks.into_iter().enumerate() {
-            if player.set_ender_chest_slot(host, slot as u32, stack).is_err() {
-                log(&format!("ender chest slot {slot} not written for {uuid:032x}"));
-            }
-        }
+        write_slots(&format!("ender chest of {uuid:032x}"), stacks, usize::MAX, |slot, stack| {
+            player.set_ender_chest_slot(host, slot as u32, stack).is_ok()
+        });
     }
     let living = LivingRef::new(player.entity());
     if let Some(effects) = &plan.effects {
@@ -1594,6 +1658,32 @@ mod tests {
         assert!(carried_click(6, 0) && !carried_click(6, 1));
         assert!(!carried_click(4, 0), "throws are not carried out");
         assert!(!carried_click(3, 2), "the middle button is not carried out");
+    }
+
+    #[test]
+    fn a_stack_larger_than_the_game_allows_is_split_into_free_slots_and_nothing_is_lost() {
+        #[derive(Debug, Clone, PartialEq)]
+        struct Sword(u32);
+        impl Pile for Sword {
+            fn pieces(&self) -> u32 {
+                self.0
+            }
+            fn with_pieces(&self, count: u32) -> Option<Self> {
+                Some(Sword(count))
+            }
+        }
+        let mut slots: Vec<Option<Sword>> = vec![None; 7];
+        let snapshot = vec![Some(Sword(2)), None, Some(Sword(3)), None, None, Some(Sword(1)), None];
+        // Slots 5 and 6 stand for the armour: free slots are only looked for below 5.
+        write_slots("test", snapshot, 5, |slot, stack: Option<Sword>| {
+            let fits = stack.as_ref().is_none_or(|s| s.0 <= 1);
+            if fits {
+                slots[slot] = stack;
+            }
+            fits
+        });
+        let counts: Vec<u32> = slots.iter().map(|s| s.as_ref().map_or(0, |s| s.0)).collect();
+        assert_eq!(counts, [1, 1, 1, 1, 1, 1, 0]);
     }
 
     #[test]
